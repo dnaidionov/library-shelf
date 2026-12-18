@@ -54,6 +54,12 @@ li { background: var(--surface); border: 1px solid var(--line); border-radius: 1
 .panel p { margin: 0; }
 .panel code { font: 12px/1.4 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; flex: 1 1 240px; min-width: 0; overflow-wrap: anywhere; }
 .note { color: var(--muted); }
+.gen { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 0; }
+.gen span { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 1px 8px; }
+.gchips { max-height: 112px; overflow-y: auto; }
+.gchips .chip { min-height: 32px; padding: 4px 10px; font-size: 12px; }
+.gchips .chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); }
+.gchips .chip[aria-pressed="false"] { text-decoration: none; }
 .added { font: 400 12px/1.5 var(--mono); color: var(--muted); margin: 0; }
 footer { color: var(--muted); font-size: 12px; margin-top: 24px; }
 </style>
@@ -71,6 +77,11 @@ footer { color: var(--muted); font-size: 12px; margin-top: 24px; }
       <label class="tog"><input type="checkbox" id="waitl"> Include waitlisted</label>
     </div>
     <div class="row" id="libs" role="group" aria-label="Libraries"></div>
+    <details id="gbox">
+      <summary id="gsum">Genres</summary>
+      <div class="row gchips" id="genres" role="group" aria-label="Genres"></div>
+      <div class="row"><button id="gclear" class="chip" type="button">Clear genres</button><span class="note" id="gmode">Showing books that match any selected genre.</span></div>
+    </details>
     <div class="row">
       <input type="search" id="q" placeholder="Search title or author" aria-label="Search title or author">
       <select id="sort" aria-label="Sort by">
@@ -97,7 +108,7 @@ footer { color: var(--muted); font-size: 12px; margin-top: 24px; }
   <footer id="foot"></footer>
 </div>
 <script>
-// rows: [goodreadsId, title, author, {N|B|C + a|e: [copiesAvailable, holds]}, hoopla "a"|"e"|"ae"|"", dateAdded "YYYY-MM-DD"|"", [pages, goodreadsRating, audiobookMinutes?]]
+// rows: [goodreadsId, title, author, {N|B|C + a|e: [copiesAvailable, holds]}, hoopla "a"|"e"|"ae"|"", dateAdded "YYYY-MM-DD"|"", [pages, goodreadsRating, audiobookMinutes?], [genre, ...]]
 const SNAPSHOT = /*SNAPSHOT*/"";
 const DATA = /*DATA*/[];
 // CONFIG.libraries: [{ key, name }] (Libby/OverDrive keys); CONFIG.hoopla: boolean
@@ -105,13 +116,13 @@ const CONFIG = /*CONFIG*/{ libraries: [], hoopla: false };
 const LIBS = CONFIG.libraries.map(l => ({ id: l.key, name: l.name, libby: l.key }));
 if (CONFIG.hoopla) LIBS.push({ id: 'H', name: 'Hoopla' });
 const $ = id => document.getElementById(id);
-const state = { both: false, wait: false, q: '', sort: 'avail', dir: 1, libs: new Set(LIBS.map(l => l.id)) };
+const state = { both: false, wait: false, q: '', sort: 'avail', dir: 1, libs: new Set(LIBS.map(l => l.id)), genres: new Set() };
 const DEFAULT_DIR = { title: 1, author: 1, added: -1, rating: -1, pages: 1, audio: 1 };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const fmtLen = m => (m >= 60 ? Math.floor(m / 60) + ' h ' : '') + (m % 60 ? (m % 60) + ' min' : '').trim();
 const fmtDate = s => { const [y, m, d] = s.split('-').map(Number); return d + ' ' + MONTHS[m - 1] + ' ' + y; };
-try { const s = JSON.parse(localStorage.getItem('shelf') || '{}'); if (s.libs) state.libs = new Set(s.libs); if (s.both) state.both = true; } catch (e) {}
-const save = () => { try { localStorage.setItem('shelf', JSON.stringify({ libs: [...state.libs], both: state.both })); } catch (e) {} };
+try { const s = JSON.parse(localStorage.getItem('shelf') || '{}'); if (s.libs) state.libs = new Set(s.libs); if (s.both) state.both = true; if (s.genres) state.genres = new Set(s.genres); } catch (e) {}
+const save = () => { try { localStorage.setItem('shelf', JSON.stringify({ libs: [...state.libs], both: state.both, genres: [...state.genres] })); } catch (e) {} };
 $('snap').textContent = SNAPSHOT;
 
 // Per book: which places offer it, in the chosen formats.
@@ -148,6 +159,7 @@ function render() {
   const q = state.q.trim().toLowerCase();
   const rows = [];
   for (const row of DATA) {
+    if (state.genres.size && !(row[7] || []).some(g => state.genres.has(g))) continue;
     if (q && !(row[1] + ' ' + row[2]).toLowerCase().includes(q)) continue;
     const o = offers(row);
     const now = o.filter(x => x.now);
@@ -192,6 +204,7 @@ function render() {
       em.textContent = fmtName(x.fmt) + (x.now ? (x.lib.id === 'H' ? '' : ' · available') : ' · ' + x.holds + (x.holds === 1 ? ' hold' : ' holds'));
       c.append(nm, em); chips.append(c);
     }
+    if ((row[7] || []).length) { const gn = document.createElement('div'); gn.className = 'gen'; for (const g of row[7]) { const sp = document.createElement('span'); sp.textContent = g; gn.append(sp); } h.append(gn); }
     li.append(h, chips); ul.append(li);
   }
 }
@@ -204,12 +217,22 @@ function syncDir() {
 }
 function syncControls() {
   syncDir();
+  document.querySelectorAll('#genres .chip').forEach(b => b.setAttribute('aria-pressed', String(state.genres.has(b.dataset.g))));
+  $('gsum').textContent = 'Genres' + (state.genres.size ? ' (' + state.genres.size + ' selected)' : '');
   $('f-a').setAttribute('aria-pressed', String(!state.both)); $('f-b').setAttribute('aria-pressed', String(state.both));
   document.querySelectorAll('#libs .chip').forEach(b => b.setAttribute('aria-pressed', String(state.libs.has(b.dataset.id))));
 }
 for (const l of LIBS) { const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.dataset.id = l.id; b.textContent = l.name;
   b.onclick = () => { state.libs.has(l.id) ? state.libs.delete(l.id) : state.libs.add(l.id); save(); $('foot').textContent = 'Matching is by title and author, so a few editions may be missed or mismatched.' + (CONFIG.hoopla ? ' Hoopla titles borrow instantly within your monthly limit.' : '');
 syncControls(); render(); }; $('libs').append(b); }
+// Genre chips: every genre in the data, most common first; selecting several shows books matching any of them.
+{ const cnt = {}; for (const r of DATA) for (const g of r[7] || []) cnt[g] = (cnt[g] || 0) + 1;
+  const all = Object.keys(cnt).filter(g => cnt[g] >= Math.min(3, DATA.length)).sort((a, b) => cnt[b] - cnt[a] || a.localeCompare(b));
+  for (const g of [...state.genres]) if (!all.includes(g)) state.genres.delete(g);
+  $('gbox').hidden = !all.length;
+  for (const g of all) { const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.dataset.g = g; b.textContent = g + ' ' + cnt[g];
+    b.onclick = () => { state.genres.has(g) ? state.genres.delete(g) : state.genres.add(g); save(); syncControls(); render(); }; $('genres').append(b); }
+  $('gclear').onclick = () => { state.genres.clear(); save(); syncControls(); render(); }; }
 $('f-a').onclick = () => { state.both = false; save(); syncControls(); render(); };
 $('f-b').onclick = () => { state.both = true; save(); syncControls(); render(); };
 $('waitl').onchange = e => { state.wait = e.target.checked; render(); };

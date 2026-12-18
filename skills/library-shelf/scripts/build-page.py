@@ -2,7 +2,7 @@
 """Merge the scan results and write a self-contained library-shelf.html.
 
 Usage: build-page.py <data-dir> [--snapshot "19 Oct 2026"]
-<data-dir> holds config.json, shelf.json, libby.json and (optional) hoopla.json.
+<data-dir> holds config.json, shelf.json, libby.json and (optional) hoopla.json and genres.json.
 Output: <data-dir>/dist/library-shelf.html (standalone) and library-shelf.artifact.html (for the Artifact tool)
 """
 import argparse, datetime, json, pathlib
@@ -19,6 +19,16 @@ shelf = json.loads((d / "shelf.json").read_text())
 libby = json.loads((d / "libby.json").read_text())
 hoopla_path = d / "hoopla.json"
 hoopla = json.loads(hoopla_path.read_text()) if hoopla_path.exists() else {}
+genres_path = d / "genres.json"  # optional: {goodreadsId: [genre, ...]}
+genres = json.loads(genres_path.read_text()) if genres_path.exists() else {}
+
+# Goodreads "genres" include format and audience tags; keep real genres, three per book.
+NOISE = {"Audiobook", "Ebooks", "Book Club", "Adult", "Novels", "Historical", "Science Fiction Fantasy", "Literature"}
+def pick_genres(gs):
+    gs = [g for g in gs if g not in NOISE]
+    if len(gs) > 1:
+        gs = [g for g in gs if g != "Fiction"]
+    return gs[:3]
 
 rows = []
 for b in shelf:
@@ -28,7 +38,7 @@ for b in shelf:
     if not libs and not h:
         continue  # on no library's shelf: not shown
     stats = [b.get("pages", 0), b.get("rating", 0)] + ([lib["dur"]] if lib.get("dur") else [])
-    rows.append([b["id"], b["t"], b["a"], libs, h, b.get("added", ""), stats])
+    rows.append([b["id"], b["t"], b["a"], libs, h, b.get("added", ""), stats, pick_genres(genres.get(b["id"], []))])
 
 page_cfg = {"libraries": cfg["libraries"], "hoopla": bool(cfg.get("hoopla"))}
 html = (here.parent / "ui" / "template.html").read_text()
